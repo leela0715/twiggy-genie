@@ -1,6 +1,7 @@
+import { useState, useEffect } from 'react'
 
-import { useEffect, useState } from 'react'
-import './App.css'
+const MCP_URL = import.meta.env.VITE_MCP_URL
+const MCP_TOKEN = import.meta.env.VITE_MCP_TOKEN
 
 function App() {
   const [restaurants, setRestaurants] = useState([])
@@ -26,12 +27,17 @@ function App() {
   }
 
   async function callMcpTool(name, args = {}) {
+    if (!MCP_URL || !MCP_TOKEN) {
+      throw new Error('MCP URL or token is missing from frontend environment variables.')
+    }
+
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${MCP_TOKEN}`,
     }
 
-    const initialize = await fetch('/mcp', {
+    const initialize = await fetch(MCP_URL, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -39,7 +45,7 @@ function App() {
         id: 1,
         method: 'initialize',
         params: {
-          protocolVersion: '2024-11-05',
+          protocolVersion: '2025-03-26',
           capabilities: {},
           clientInfo: { name: 'twiggy-web', version: '1.0' },
         },
@@ -47,12 +53,28 @@ function App() {
     })
 
     if (!initialize.ok) {
-      throw new Error(`MCP initialization failed: ${initialize.status}`)
+      throw new Error(`MCP initialization failed: ${initialize.status} ${await initialize.text()}`)
     }
 
-    const response = await fetch('/mcp', {
+    const initResult = await initialize.json()
+
+    if (initResult.error) {
+      throw new Error(initResult.error.message || 'MCP initialization failed')
+    }
+
+    const toolHeaders = {
+      ...headers,
+      'MCP-Protocol-Version': initResult.result?.protocolVersion || '2025-03-26',
+    }
+
+    const sessionId = initialize.headers.get('Mcp-Session-Id')
+    if (sessionId) {
+      toolHeaders['Mcp-Session-Id'] = sessionId
+    }
+
+    const response = await fetch(MCP_URL, {
       method: 'POST',
-      headers,
+      headers: toolHeaders,
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 2,
@@ -62,7 +84,7 @@ function App() {
     })
 
     if (!response.ok) {
-      throw new Error(`MCP request failed: ${response.status}`)
+      throw new Error(`MCP request failed: ${response.status} ${await response.text()}`)
     }
 
     const result = await response.json()
@@ -187,10 +209,7 @@ function App() {
         reply = data.items.length
           ? `Your cart has ${data.items.length} item entries. Total: ₹${Number(data.total).toFixed(2)}.`
           : 'Your cart is currently empty. Explore a menu and add something delicious!'
-      } else if (
-        lower.includes('status') &&
-        orderInfo?.order_id
-      ) {
+      } else if (lower.includes('status') && orderInfo?.order_id) {
         const data = await runTool('get_order_status', {
           order_id: orderInfo.order_id,
         })
@@ -214,7 +233,7 @@ function App() {
         ...previous,
         {
           role: 'genie',
-          text: `I couldn't complete that request: ${error.message}. Please check that your MCP server is running on port 8001.`,
+          text: `I couldn't complete that request: ${error.message}`,
         },
       ])
     } finally {
@@ -223,8 +242,8 @@ function App() {
   }
 
   useEffect(() => {
-    loadRestaurants().catch(error => console.error(error))
-    loadCart().catch(error => console.error(error))
+    loadRestaurants().catch(error => console.error('Restaurant loading:', error))
+    loadCart().catch(error => console.error('Cart loading:', error))
   }, [])
 
   return (
@@ -271,9 +290,7 @@ function App() {
                   key={index}
                   className={`message-row ${message.role === 'user' ? 'user-row' : ''}`}
                 >
-                  {message.role === 'genie' && (
-                    <div className="avatar">🌿</div>
-                  )}
+                  {message.role === 'genie' && <div className="avatar">🌿</div>}
                   <div className={`message ${message.role}`}>
                     {message.text}
                   </div>
