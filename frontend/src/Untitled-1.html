@@ -1,0 +1,461 @@
+
+import { useEffect, useState } from 'react'
+import './App.css'
+
+const API = '/api'
+
+function App() {
+  const [restaurants, setRestaurants] = useState([])
+  const [selectedRestaurant, setSelectedRestaurant] = useState(null)
+  const [menu, setMenu] = useState([])
+  const [cart, setCart] = useState({ items: [], total: 0 })
+  const [messages, setMessages] = useState([
+    {
+      role: 'genie',
+      text: "Hey there! 🌿 I'm Twiggy Genie. I can help you discover restaurants, explore menus, and place orders. What are you craving today?",
+    },
+  ])
+  const [input, setInput] = useState('')
+  const [activity, setActivity] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [orderInfo, setOrderInfo] = useState(null)
+
+  async function apiRequest(path, options = {}) {
+    const response = await fetch(`${API}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    })
+
+    if (!response.ok) {
+      throw new Error(`API error: ${response.status}`)
+    }
+
+    return response.json()
+  }
+
+  function logActivity(name, status = 'Completed') {
+    setActivity((previous) => [
+      { name, status, time: new Date().toLocaleTimeString() },
+      ...previous,
+    ].slice(0, 8))
+  }
+
+  async function loadRestaurants() {
+    try {
+      logActivity('list_restaurants', 'Running')
+      const data = await apiRequest('/restaurants')
+      setRestaurants(Array.isArray(data) ? data : data.restaurants || [])
+      logActivity('list_restaurants')
+      return Array.isArray(data) ? data : data.restaurants || []
+    } catch (error) {
+      logActivity('list_restaurants', 'Failed')
+      throw error
+    }
+  }
+
+  async function loadMenu(restaurant) {
+    try {
+      setSelectedRestaurant(restaurant)
+      logActivity('get_menu', 'Running')
+      const data = await apiRequest(`/restaurants/${restaurant.id}/menu`)
+      setMenu(Array.isArray(data) ? data : data.items || [])
+      logActivity('get_menu')
+      return Array.isArray(data) ? data : data.items || []
+    } catch (error) {
+      logActivity('get_menu', 'Failed')
+      throw error
+    }
+  }
+
+  async function loadCart() {
+    try {
+      logActivity('view_cart', 'Running')
+      const data = await apiRequest('/cart')
+      const items = Array.isArray(data) ? data : data.items || []
+      const total = data.total ?? items.reduce(
+        (sum, item) => sum + Number(item.subtotal || item.price || 0),
+        0
+      )
+      setCart({ items, total })
+      logActivity('view_cart')
+      return { items, total }
+    } catch (error) {
+      logActivity('view_cart', 'Failed')
+      throw error
+    }
+  }
+
+  async function addItem(item) {
+    try {
+      logActivity('add_to_cart', 'Running')
+      await apiRequest('/cart', {
+        method: 'POST',
+        body: JSON.stringify({
+          menu_item_id: item.id,
+          quantity: 1,
+        }),
+      })
+      await loadCart()
+      logActivity('add_to_cart')
+      return true
+    } catch (error) {
+      logActivity('add_to_cart', 'Failed')
+      throw error
+    }
+  }
+
+  async function placeOrder() {
+    try {
+      logActivity('place_order', 'Running')
+      const data = await apiRequest('/orders', { method: 'POST' })
+      setOrderInfo(data)
+      await loadCart()
+      logActivity('place_order')
+      return data
+    } catch (error) {
+      logActivity('place_order', 'Failed')
+      throw error
+    }
+  }
+
+  async function handleSend(event) {
+    event.preventDefault()
+    const message = input.trim()
+    if (!message || loading) return
+
+    setMessages((previous) => [...previous, { role: 'user', text: message }])
+    setInput('')
+    setLoading(true)
+    setOrderInfo(null)
+
+    const lower = message.toLowerCase()
+
+    try {
+      let reply = ''
+
+      if (
+        lower.includes('restaurant') ||
+        lower.includes('food') ||
+        lower.includes('hungry') ||
+        lower.includes('show') ||
+        lower.includes('browse')
+      ) {
+        const data = await loadRestaurants()
+        reply = data.length
+          ? `I found ${data.length} restaurants! Choose one from the restaurant list to explore its menu. 🌱`
+          : 'I could not find any restaurants yet. Please add some restaurant data to the backend.'
+      } else if (
+        lower.includes('menu') ||
+        lower.includes('items') ||
+        lower.includes('dishes')
+      ) {
+        if (!selectedRestaurant) {
+          reply = 'First choose a restaurant from the restaurant list, then ask me to show its menu.'
+        } else {
+          const data = await loadMenu(selectedRestaurant)
+          reply = `Here are the available dishes at ${selectedRestaurant.name}. You can add anything you like to your cart!`
+        }
+      } else if (
+        lower.includes('cart') ||
+        lower.includes('basket')
+      ) {
+        const data = await loadCart()
+        reply = data.items.length
+          ? `Your cart has ${data.items.length} item entries and the total is ₹${Number(data.total).toFixed(2)}.`
+          : 'Your cart is currently empty. Explore a menu and add something delicious!'
+      } else if (
+        lower.includes('order') ||
+        lower.includes('checkout') ||
+        lower.includes('place')
+      ) {
+        const data = await placeOrder()
+        reply = data.error
+          ? data.error
+          : `Your order has been placed! 🎉 Order ID: ${data.order_id}. Total: ₹${data.total}.`
+      } else if (lower.includes('hello') || lower.includes('hi')) {
+        reply = 'Hello! 🌿 Ready to discover something delicious? Ask me to show restaurants!'
+      } else {
+        reply = "I can help you find restaurants, explore menus, add items to your cart, and place orders. Try asking: 'Show restaurants' or 'View my cart'."
+      }
+
+      setMessages((previous) => [...previous, { role: 'genie', text: reply }])
+    } catch (error) {
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: 'genie',
+          text: `I couldn't complete that request. ${error.message}. Please check that your backend server is running on port 8000.`,
+        },
+      ])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadRestaurants().catch(() => {})
+    loadCart().catch(() => {})
+  }, [])
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-icon">🌿</div>
+          <div>
+            <h1>Twiggy Genie</h1>
+            <p>Your intelligent food companion</p>
+          </div>
+        </div>
+        <div className="online-status">
+          <span className="status-dot"></span>
+          Genie online
+        </div>
+      </header>
+
+      <section className="welcome-banner">
+        <div>
+          <span className="eyebrow">YOUR PERSONAL FOOD ASSISTANT</span>
+          <h2>Good food. Great mood.</h2>
+          <p>Discover restaurants, explore menus, and order your favourites.</p>
+        </div>
+        <div className="banner-illustration">🥗</div>
+      </section>
+
+      <section className="dashboard">
+        <div className="main-column">
+          <section className="panel chat-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-label">AI ASSISTANT</span>
+                <h2>Chat with Genie</h2>
+              </div>
+              <span className="online-status small">
+                <span className="status-dot"></span> Active
+              </span>
+            </div>
+
+            <div className="chat-messages">
+              {messages.map((message, index) => (
+                <div
+                  key={index}
+                  className={`message-row ${message.role === 'user' ? 'user-row' : ''}`}
+                >
+                  {message.role === 'genie' && (
+                    <div className="avatar">🌿</div>
+                  )}
+                  <div className={`message ${message.role}`}>
+                    {message.text}
+                  </div>
+                  {message.role === 'user' && (
+                    <div className="avatar user-avatar">You</div>
+                  )}
+                </div>
+              ))}
+              {loading && (
+                <div className="message-row">
+                  <div className="avatar">🌿</div>
+                  <div className="message genie typing">Genie is working...</div>
+                </div>
+              )}
+            </div>
+
+            <form className="chat-input" onSubmit={handleSend}>
+              <input
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Ask Genie anything about food..."
+              />
+              <button type="submit" disabled={loading || !input.trim()}>
+                Send ↗
+              </button>
+            </form>
+
+            <div className="suggestions">
+              <button onClick={() => setInput('Show restaurants')}>🍽️ Restaurants</button>
+              <button onClick={() => setInput('Show menu')}>📖 Show menu</button>
+              <button onClick={() => setInput('View my cart')}>🛒 My cart</button>
+            </div>
+          </section>
+
+          <section className="panel restaurant-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-label">DISCOVER</span>
+                <h2>Restaurants</h2>
+              </div>
+              <button className="text-button" onClick={() => loadRestaurants()}>
+                Refresh ↻
+              </button>
+            </div>
+
+            {restaurants.length === 0 ? (
+              <p className="empty-state">No restaurants found. Check your backend data.</p>
+            ) : (
+              <div className="restaurant-grid">
+                {restaurants.map((restaurant) => (
+                  <button
+                    className={`restaurant-card ${selectedRestaurant?.id === restaurant.id ? 'selected' : ''}`}
+                    key={restaurant.id}
+                    onClick={() => loadMenu(restaurant).catch(() => {})}
+                  >
+                    <div className="restaurant-emoji">🍴</div>
+                    <div>
+                      <h3>{restaurant.name}</h3>
+                      <p>{restaurant.cuisine || 'Restaurant'}</p>
+                      <span>⭐ {restaurant.rating ?? 'New'}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {selectedRestaurant && (
+            <section className="panel menu-panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="section-label">EXPLORE MENU</span>
+                  <h2>{selectedRestaurant.name}</h2>
+                </div>
+                <span className="menu-count">{menu.length} items</span>
+              </div>
+              {menu.length === 0 ? (
+                <p className="empty-state">No menu items available for this restaurant.</p>
+              ) : (
+                <div className="menu-list">
+                  {menu.map((item) => (
+                    <div className="menu-item" key={item.id}>
+                      <div className="food-icon">🥘</div>
+                      <div className="menu-details">
+                        <h3>{item.name}</h3>
+                        <p>{item.is_vegetarian ? '🌱 Vegetarian' : 'Menu item'}</p>
+                      </div>
+                      <strong>₹{Number(item.price).toFixed(2)}</strong>
+                      <button className="add-button" onClick={() => addItem(item)}>
+                        + Add
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="side-column">
+          <section className="panel cart-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-label">YOUR SELECTION</span>
+                <h2>🛒 Live Cart</h2>
+              </div>
+              <span className="count-badge">{cart.items.length}</span>
+            </div>
+
+            {cart.items.length === 0 ? (
+              <div className="cart-empty">
+                <span>🛍️</span>
+                <p>Your cart is waiting!</p>
+                <small>Add dishes from a restaurant menu.</small>
+              </div>
+            ) : (
+              <div className="cart-list">
+                {cart.items.map((item, index) => (
+                  <div className="cart-item" key={item.id ?? index}>
+                    <div>
+                      <h4>{item.name || item.menu_item_name || 'Menu item'}</h4>
+                      <p>Quantity: {item.quantity ?? 1}</p>
+                    </div>
+                    <strong>₹{Number(item.subtotal ?? item.price ?? 0).toFixed(2)}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="cart-total">
+              <span>Total</span>
+              <strong>₹{Number(cart.total).toFixed(2)}</strong>
+            </div>
+
+            <button
+              className="checkout-button"
+              disabled={cart.items.length === 0 || loading}
+              onClick={async () => {
+                setLoading(true)
+                try {
+                  const data = await placeOrder()
+                  setMessages((previous) => [
+                    ...previous,
+                    {
+                      role: 'genie',
+                      text: data.error
+                        ? data.error
+                        : `Order placed successfully! 🎉 Your order ID is ${data.order_id}.`,
+                    },
+                  ])
+                } catch (error) {
+                  setMessages((previous) => [
+                    ...previous,
+                    { role: 'genie', text: error.message },
+                  ])
+                } finally {
+                  setLoading(false)
+                }
+              }}
+            >
+              Place order →
+            </button>
+
+            {orderInfo?.order_id && (
+              <p className="order-success">Order #{orderInfo.order_id} placed!</p>
+            )}
+          </section>
+
+          <section className="panel activity-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-label">BACKEND CONNECTION</span>
+                <h2>⚙️ Tool Activity</h2>
+              </div>
+            </div>
+            <p className="activity-description">
+              Recent API operations performed by the app.
+            </p>
+            {activity.length === 0 ? (
+              <p className="empty-state">Waiting for activity...</p>
+            ) : (
+              <div className="activity-list">
+                {activity.map((item, index) => (
+                  <div className="activity-item" key={`${item.name}-${index}`}>
+                    <span className={`activity-dot ${item.status === 'Failed' ? 'failed' : ''}`}></span>
+                    <div>
+                      <strong>{item.name}</strong>
+                      <small>{item.time}</small>
+                    </div>
+                    <span className="activity-status">{item.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="tip-card">
+            <span>💡</span>
+            <div>
+              <strong>Genie's tip</strong>
+              <p>Choose a restaurant to see its menu and add your favourite dishes!</p>
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      <footer>
+        <span>🌿 Twiggy Genie</span>
+        <span>Built with React + FastAPI</span>
+      </footer>
+    </main>
+  )
+}
+
+export default App
