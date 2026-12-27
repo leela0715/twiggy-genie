@@ -1,9 +1,12 @@
-
 import os
 
 from fastmcp import FastMCP
 from database import SessionLocal
 import models
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.cors import CORSMiddleware
+from starlette.responses import JSONResponse
 
 
 # Create MCP server
@@ -202,12 +205,12 @@ def get_order_status(order_id: int):
 
 
 # Authentication middleware
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
-
-
 class BearerAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        # Allow CORS preflight requests through
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
         expected_token = os.environ.get("TWIGGY_MCP_TOKEN")
 
         if not expected_token:
@@ -233,4 +236,22 @@ app = mcp.http_app(
     json_response=True
 )
 
+# Authentication
 app.add_middleware(BearerAuthMiddleware)
+
+# CORS - allow deployed frontend and local development
+# Add AFTER authentication so CORS handles preflight requests first.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://twiggy-genie-frontend-90f3.onrender.com",
+        "http://localhost:5173"
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=[
+        "Mcp-Session-Id",
+        "Mcp-Protocol-Version"
+    ]
+)

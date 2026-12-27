@@ -1,4 +1,3 @@
-
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -8,22 +7,12 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
+        changeOrigin: true
       },
       '/mcp': {
         target: 'http://127.0.0.1:8001',
-        changeOrigin: true,
-        rewrite: () => '/',
-        configure: (proxy) => {
-          proxy.on('proxyReq', (proxyReq) => {
-            proxyReq.setHeader(
-              'Authorization',
-              'Bearer twiggy-local-demo-2026'
-            )
-          })
-        },
-      },
-    },
-  },
+        changeOrigin: true
+      }
+    }
+  }
 })
